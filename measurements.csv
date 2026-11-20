@@ -1,0 +1,93 @@
+time,raw,weight,sample,lower,upper,result,reason
+2026-11-19 12:30:26,0.0,0.0,Sample 100 g,98.0,102.0,fail,below lower limit
+2026-11-19 12:31:14,814.1,814.1,Sample 100 g,98.0,102.0,fail,above upper limit
+2026-11-19 12:31:22,0.1,0.1,Sample 100 g,98.0,102.0,fail,below lower limit
+2026-11-19 12:31:29,445.4,445.4,Sample 100 g,98.0,102.0,fail,above upper limit
+2026-11-19 12:31:35,496.6,496.6,Sample 100 g,98.0,102.0,fail,above upper limit
+2026-11-19 12:31:38,59.8,59.8,Sample 100 g,98.0,102.0,fail,below lower limit
+2026-11-19 12:31:41,156.8,156.8,Sample 100 g,98.0,102.0,fail,above upper limit
+2026-11-19 12:32:01,-0.6,-0.6,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:04,331.9,331.9,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:23,689.8,689.8,Sample 500 g,495.0,505.0,fail,above upper limit
+2026-11-19 12:32:24,1103.7,1103.7,Sample 500 g,495.0,505.0,fail,above upper limit
+2026-11-19 12:32:26,348.4,348.4,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:29,580.6,580.6,Sample 500 g,495.0,505.0,fail,above upper limit
+2026-11-19 12:32:32,376.3,376.3,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:34,431.0,431.0,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:36,444.6,444.6,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:38,436.7,436.7,Sample 500 g,495.0,505.0,fail,below lower limit
+2026-11-19 12:32:41,502.2,502.2,Sample 500 g,495.0,505.0,pass,
+2026-11-19 12:35:31,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-19 12:35:43,550.2,825.3,Sample 800g,300.0,800.0,fail,above upper limit
+2026-11-19 12:35:47,1128.7,1693.05,Sample 800g,300.0,800.0,fail,above upper limit
+2026-11-19 12:35:51,358.1,537.15,Sample 800g,300.0,800.0,pass,
+2026-11-19 12:36:17,460.4,4.01,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-19 12:36:21,610.3,5.31,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-19 12:36:26,547.8,4.77,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-19 12:36:37,489.8,475.11,Sample 800g,300.0,800.0,pass,
+2026-11-20 12:17:42,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:43,6.0,5.82,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:48,67.0,64.99,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:48,3.0,2.91,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:51,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:52,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:53,9.0,8.73,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:54,6.0,5.82,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:54,3.0,2.91,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:55,7.0,6.79,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:56,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:17:58,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:04,2.0,1.94,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:05,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:05,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:07,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:07,9.0,8.73,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:07,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:08,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:09,3.0,2.91,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:09,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:10,94.0,91.18,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:12,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:13,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:13,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:13,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:13,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:16,3.0,2.91,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:17,2.0,1.94,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:21,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:22,2.0,1.94,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:24,2.0,1.94,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:24,1.0,0.97,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:24,1.0,0.97,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:26,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:27,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:28,1.0,0.97,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:30,3.0,2.91,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:33,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:33,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:34,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:34,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:34,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:35,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:38,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:38,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:40,1.0,0.97,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:42,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:42,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:42,8.0,7.76,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:42,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:43,4.0,3.88,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:44,9.0,8.73,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:46,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:49,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:50,5.0,4.85,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:18:50,1.0,0.97,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:19:46,568.3,551.25,Sample 800g,300.0,800.0,pass,
+2026-11-20 12:57:21,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:57:28,579.8,562.41,Sample 800g,300.0,800.0,pass,
+2026-11-20 12:58:11,274.0,265.78,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:58:17,595.8,577.93,Sample 800g,300.0,800.0,pass,
+2026-11-20 12:59:07,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
+2026-11-20 12:59:11,605.5,587.33,Sample 800g,300.0,800.0,pass,
+2026-11-20 12:59:36,342.0,331.74,Sample 800g,300.0,800.0,pass,
+2026-11-20 12:59:43,0.0,0.0,Sample 800g,300.0,800.0,fail,below lower limit
