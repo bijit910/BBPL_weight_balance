@@ -2,7 +2,7 @@
   "samples": [
     {
       "name": "Sample 500 g",
-      "lower": 495.0,
+      "lower": 200.0,
       "upper": 505.0
     },
     {
@@ -13,5 +13,6 @@
   ],
   "active": "Sample 800g",
   "points": [],
-  "next_id": 1
+  "next_id": 1,
+  "wt32_url": null
 }
