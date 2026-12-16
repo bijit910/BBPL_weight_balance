@@ -1,5 +1,5 @@
 {
-    "sketch": "ethernet_testing/ethernet_testing.ino",
+    "sketch": "weight_checker_calibrated_fine_tuned/weight_checker_calibrated_fine_tuned.ino",
     "configuration": "PartitionScheme=default,FlashMode=qio,FlashFreq=80,UploadSpeed=921600,DebugLevel=none,EraseFlash=none",
     "board": "esp32:esp32:wt32-eth01",
     "programmer": "esptool"

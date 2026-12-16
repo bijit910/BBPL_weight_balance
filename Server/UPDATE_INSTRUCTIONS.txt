@@ -1,0 +1,27 @@
+HOW TO UPDATE THE CLIENT PC (adds "Export to PDF")
+=================================================
+
+WARNING: Do NOT copy scale.db from this folder. It is an old copy.
+The client's records are in its own scale.db and must stay as they are.
+
+1. Close the Smart Weighing Scale app.
+
+2. Back up: copy the folder D:\bengalbevsmartweighingscalebottle
+   to another place (for example, the Desktop).
+
+3. Copy these 2 files into D:\bengalbevsmartweighingscalebottle
+   and click "Replace":
+      v8.py
+      run_smart_weighing_scale.bat
+
+4. Copy these 2 files into D:\bengalbevsmartweighingscalebottle\assets
+      assets\coca_logo.png
+      assets\bengal_beverages.png
+
+5. Start the app as usual. The PC needs internet for this first start only.
+
+6. Check: open Records. The old records are still there, and there is a new
+   "Export to PDF" button. Press it once and open the PDF.
+
+If something goes wrong: close the app and copy v8.py and
+run_smart_weighing_scale.bat back from the backup in step 2.

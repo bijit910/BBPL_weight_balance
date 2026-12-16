@@ -39,6 +39,10 @@ CONTACTS = (("+91 7003355266", "tel:+917003355266"),
             ("iotlab@labemc.org", "mailto:iotlab@labemc.org"),
             ("saptarshi.das@emclab.in", "mailto:saptarshi.das@emclab.in"))
 RECORD_COLUMNS = ("Timestamp", "Captured value (kg)", "Bottle category", "Remark", "Raw value")
+# PDF report (same template as v6): its colours and logos (assets\coca_logo.png, assets\bengal_beverages.png)
+PDF_PRIMARY_COLOR = "#E41E2B"
+PDF_SUBTEXT_COLOR = "#555555"
+PDF_LOGO_DIR = os.path.dirname(LOGO_PATH)
 
 # ---------------------- Glass look ----------------------
 # Tk cannot blur what is behind a widget, so the "glass" is painted: one aurora image for the whole
@@ -208,7 +212,7 @@ def make_window():
 
 
 class SmartWeighingScale:
-    DB_PATH = r"E:\bengalbevsmartweighingscalebottle\scale.db"  # Define as class attribute #mention the database path
+    DB_PATH = r"D:\bengalbevsmartweighingscalebottle\scale.db"  # Define as class attribute #mention the database path
 
     def __init__(self, master):
         self.master = master
@@ -925,6 +929,7 @@ class SmartWeighingScale:
         body.columnconfigure(6, weight=1)
         ttk.Button(body, text="Show records", bootstyle="primary", command=self.show_records).grid(row=0, column=7, padx=8)
         ttk.Button(body, text="Export to Excel", bootstyle="success-outline", command=self.export_to_excel).grid(row=0, column=8)
+        ttk.Button(body, text="Export to PDF", bootstyle="danger-outline", command=self.export_to_pdf).grid(row=0, column=9, padx=(8, 0))
 
         outer, body = self.card(page)
         outer.pack(fill="both", expand=True)
@@ -992,6 +997,180 @@ class SmartWeighingScale:
         if file_path:
             df.to_excel(file_path, index=False)
             messagebox.showinfo("Success", "Data exported successfully")
+
+    def export_to_pdf(self):
+        rng = self._record_range()
+        if rng is None:
+            return
+        from_dt, to_dt = rng
+        rows = self._fetch_records(rng)
+        if not rows:
+            messagebox.showinfo("Info", "No data to export")
+            return
+
+        # Summary counts
+        total_bottles = len(rows)
+        total_pass = sum(1 for r in rows if r[3] == "Pass")
+        total_fail = sum(1 for r in rows if r[3] == "Fail")
+
+        out_path = filedialog.asksaveasfilename(defaultextension=".pdf",
+                                                filetypes=[("PDF files", "*.pdf")])
+        if not out_path:
+            return
+
+        try:
+            # Imported here so the rest of the app still runs if reportlab is not installed
+            from reportlab.lib.pagesizes import A4
+            from reportlab.pdfgen import canvas
+            from reportlab.lib import colors
+            from reportlab.lib.units import mm
+            from reportlab.lib.utils import ImageReader
+
+            page_w, page_h = A4
+            margin_l, margin_r, margin_b = 15 * mm, 15 * mm, 18 * mm
+            header_h = 22 * mm
+            row_h = 8.0 * mm
+            max_rows_per_page = 25  # Show 25 rows/page
+
+            cols = [
+                ("Timestamp", 0.34),
+                ("Captured value (g)", 0.20),
+                ("Bottle category", 0.26),
+                ("Remark", 0.20),
+            ]
+
+            table_w = page_w - margin_l - margin_r
+            c = canvas.Canvas(out_path, pagesize=A4)
+
+            # Load logos if present
+            try:
+                coca_reader = ImageReader(os.path.join(PDF_LOGO_DIR, "coca_logo.png"))
+            except Exception:
+                coca_reader = None
+            try:
+                bengal_reader = ImageReader(os.path.join(PDF_LOGO_DIR, "bengal_beverages.png"))
+            except Exception:
+                bengal_reader = None
+
+            def draw_page_header():
+                """Draws main page banner/header."""
+                c.setFillColor(colors.HexColor(PDF_PRIMARY_COLOR))
+                c.rect(0, page_h - header_h, page_w, header_h, fill=1, stroke=0)
+
+                c.setFillColor(colors.white)
+                c.setFont("Helvetica-Bold", 14)
+                c.drawString(margin_l, page_h - header_h + 12 * mm, "Smart Weighing Scale \u2014 Report")
+
+                c.setFont("Helvetica", 9)
+                c.drawString(margin_l, page_h - header_h + 8 * mm, f"From: {from_dt}   To: {to_dt}")
+                c.drawString(margin_l, page_h - header_h + 4 * mm,
+                             datetime.now().strftime("Generated: %Y-%m-%d %H:%M:%S"))
+
+                if coca_reader:
+                    c.drawImage(coca_reader, page_w - margin_r - 35 * mm, page_h - header_h + 5 * mm,
+                                width=35 * mm, height=12 * mm, mask='auto')
+                if bengal_reader:
+                    c.drawImage(bengal_reader, page_w - margin_r - 50 * mm, page_h - header_h + 5 * mm,
+                                width=12 * mm, height=12 * mm, mask='auto')
+
+            def draw_table_header(y):
+                """Draws table column headers (repeated each page)."""
+                c.setFillColor(colors.HexColor(PDF_PRIMARY_COLOR))
+                c.rect(margin_l, y - row_h, table_w, row_h, fill=1, stroke=0)
+
+                c.setFillColor(colors.white)
+                c.setFont("Helvetica-Bold", 9)
+                x = margin_l
+                for title, frac in cols:
+                    w = table_w * frac
+                    c.drawString(x + 2.5 * mm, y - row_h + 2.8 * mm, title)
+                    x += w
+
+            def draw_row(y, row, odd):
+                """Draws single row with alternating background colors."""
+                bg_color = colors.HexColor("#FFF5F5") if odd else colors.white
+                c.setFillColor(bg_color)
+                c.rect(margin_l, y - row_h, table_w, row_h, fill=1, stroke=0)
+
+                c.setFillColor(colors.black)
+                c.setFont("Helvetica", 9)
+                x = margin_l
+                data = [str(row[0]), f"{row[1]:.4f}", str(row[2]), str(row[3])]
+                for (_, frac), idx in zip(cols, range(len(cols))):
+                    w = table_w * frac
+                    c.drawString(x + 2.5 * mm, y - row_h + 2.8 * mm, data[idx])
+                    x += w
+
+            total = len(rows)
+            pages = (total + max_rows_per_page - 1) // max_rows_per_page
+            idx = 0
+
+            for page_num in range(pages):
+                draw_page_header()
+                y = page_h - header_h - 10 * mm
+                draw_table_header(y)
+
+                y_start = y - 2
+                for rnum in range(max_rows_per_page):
+                    if idx >= total:
+                        break
+                    y_row = y_start - rnum * row_h
+                    draw_row(y_row, rows[idx], odd=bool(rnum % 2))
+                    idx += 1
+
+                # Footer with page number
+                c.setFont("Helvetica", 9)
+                c.setFillColor(colors.HexColor(PDF_SUBTEXT_COLOR))
+                c.drawRightString(page_w - margin_r, margin_b / 2, f"Page {page_num+1}/{pages+1}")
+                c.showPage()
+
+            # Summary Page
+            draw_page_header()
+            c.setFillColor(colors.black)
+            c.setFont("Helvetica-Bold", 14)
+            top_y = page_h - header_h - 15 * mm
+            c.drawString(margin_l, top_y, "Summary")
+
+            box_top = top_y - 5 * mm
+            box_h = 35 * mm
+            c.setFillColor(colors.HexColor("#F8F9FA"))
+            c.rect(margin_l, box_top - box_h, page_w - margin_l - margin_r, box_h, fill=1, stroke=0)
+
+            c.setFillColor(colors.black)
+            c.setFont("Helvetica", 11)
+            line_y = box_top - 8 * mm
+            line_gap = 9 * mm
+
+            c.drawString(margin_l + 5 * mm, line_y, "Total Number of Bottle:")
+            c.setFont("Helvetica-Bold", 12)
+            c.drawString(margin_l + 80 * mm, line_y, str(total_bottles))
+
+            c.setFont("Helvetica", 11)
+            line_y -= line_gap
+            c.drawString(margin_l + 5 * mm, line_y, "Number of Pass:")
+            c.setFont("Helvetica-Bold", 12)
+            c.setFillColor(colors.HexColor("#28A745"))
+            c.drawString(margin_l + 80 * mm, line_y, str(total_pass))
+
+            c.setFont("Helvetica", 11)
+            c.setFillColor(colors.black)
+            line_y -= line_gap
+            c.drawString(margin_l + 5 * mm, line_y, "Number of Fail:")
+            c.setFont("Helvetica-Bold", 12)
+            c.setFillColor(colors.HexColor(PDF_PRIMARY_COLOR))
+            c.drawString(margin_l + 80 * mm, line_y, str(total_fail))
+
+            # Summary footer
+            c.setFont("Helvetica", 9)
+            c.setFillColor(colors.HexColor(PDF_SUBTEXT_COLOR))
+            c.drawRightString(page_w - margin_r, margin_b / 2, f"Page {pages+1}/{pages+1}")
+
+            c.showPage()
+            c.save()
+            messagebox.showinfo("Success", "PDF exported successfully")
+
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to export PDF: {e}")
 
     # ---------------- Device (WT32) ----------------
     def setup_device_tab(self, page):

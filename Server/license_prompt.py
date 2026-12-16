@@ -10,7 +10,7 @@ PRIMARY_COLOR = "#0984e3"     # Blue for buttons
 TEXT_COLOR = "#2d3436"        # Dark gray text color
 
 class LicensePrompt:
-    DB_PATH = r"E:\bengalbevsmartweighingscalebottle\scale.db"
+    DB_PATH = r"D:\bengalbevsmartweighingscalebottle\scale.db"
 
     def __init__(self):
         self.root = tk.Tk()

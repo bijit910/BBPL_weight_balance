@@ -39,6 +39,25 @@
  *          Changing ip/subnet/gateway/dns restarts the board (about 1.5 s).
  *          Changing only the server_* fields takes effect immediately.
  *     POST /config/reset                 -> back to the defaults below, restarts
+ *     GET  /handshake                    -> board calls http://server_host:server_port/ping and
+ *                                           reports {"ok":true,"http_code":200,"ms":12,...}
+ *     IP change procedure (driven by the PC app):
+ *       1. POST /config {"ip":"<new board ip>"}   -> board restarts on the new IP, PC pings it
+ *       2. POST /config {"server_host":"<new PC ip>"} -> no restart
+ *       3. change the PC's IP, then GET /handshake to confirm both directions
+ *
+ *   Outputs (PASS LED, FAIL LED, buzzer)
+ *     GET  /outputs                      -> settings of the 3 outputs + allowed pins
+ *     POST /outputs (JSON, all optional) -> {"pass":{"enabled":true,"pin":32,"active_low":true,"ms":3000},
+ *                                            "fail":{...}, "buzzer":{..., "mode":"each"|"fail"}}
+ *          ms = on time; 0 keeps a PASS/FAIL output on until the next reading.
+ *          buzzer mode: "each" = beep on every reading, "fail" = beep only on FAIL / no reply.
+ *     POST /outputs/test {"name":"pass"} -> switches that output on once
+ *     POST /outputs/reset                -> back to the defaults
+ *
+ *   LCD: row 0 = corrected weight (left) + PC reply (right: PASS / FAIL / "..." = no reply yet
+ *   or PC unreachable), row 1 = raw reading. The display stays until the next reading.
+ *   Sending to the PC runs in its own task, so the LCD and scale never wait for the PC.
  *
  *   Recovery: hold a button between IO2 and GND while powering on to wipe the
  *   saved network/server settings and return to the defaults below.
@@ -55,6 +74,7 @@
 #include <Preferences.h>
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
+#include "driver/gpio.h"
 
 // ---------------------- Configuration ----------------------
 // Key needed by every write endpoint (CHANGE THIS)
@@ -85,15 +105,20 @@ const uint32_t SCALE_BAUD = 9600;
 #define LCD_SDA_PIN 15
 #define LCD_SCL_PIN 14
 
-// Outputs (active-low relay modules and buzzer)
-#define PASS_PIN   32
-#define FAIL_PIN   33
-#define BUZZER_PIN 4
-#define OUT_ON  LOW
-#define OUT_OFF HIGH
-
-const uint32_t BEEP_MS = 2000;
-const uint32_t LED_MS  = 3000;
+// Outputs: defaults below, changeable from the PC through POST /outputs
+enum { OUT_PASS = 0, OUT_FAIL = 1, OUT_BUZZER = 2, OUT_COUNT = 3 };
+const char* OUT_NAMES[OUT_COUNT] = {"pass", "fail", "buzzer"};
+struct OutCfg { uint8_t pin; uint8_t activeLow; uint8_t enabled; uint32_t ms; };
+const OutCfg OUT_DEFAULTS[OUT_COUNT] = {
+  {32, 1, 1, 3000},   // PASS LED / relay   (active-low relay module)
+  {33, 1, 1, 3000},   // FAIL LED / relay
+  {4,  1, 1, 2000},   // buzzer
+};
+// Free output pins on the WT32-ETH01: 5/17 = scale UART, 14/15 = LCD, 2 = recovery button,
+// 12 = boot strapping pin (unsafe), 35/36/39 = input only
+const uint8_t OUT_PINS_ALLOWED[] = {4, 32, 33};
+enum { BUZZ_EACH = 0, BUZZ_FAIL = 1 };
+const char* BUZZ_MODES[] = {"each", "fail"};
 
 // LAN8720 wiring on the WT32-ETH01 (fixed by the board)
 #define PHY_ADDR      1
@@ -133,10 +158,24 @@ CalRange ranges[MAX_RANGES];
 uint8_t rangeCount = 0;
 
 String lineBuf;
-bool buzzerOn = false, ledOn = false;
-uint32_t buzzerOffAt = 0, ledOffAt = 0;
-bool idlePending = false;
+bool idlePending = false;     // a temporary message is on the LCD; home screen returns at idleAt
 uint32_t idleAt = 0;
+
+OutCfg outs[OUT_COUNT];
+uint8_t buzzerMode = BUZZ_EACH;
+bool outOn[OUT_COUNT], outTimed[OUT_COUNT];
+uint32_t outOffAt[OUT_COUNT];
+
+// Last reading shown on the LCD (kept until the next reading)
+bool haveReading = false;
+float lastWeight = 0, lastRaw = 0;
+const char* lastResult = "...";
+
+// Readings go to the PC from a separate task so the LCD/scale never wait on the network
+struct WeightJob { uint32_t seq; char url[200]; };
+struct WeightResult { uint32_t seq; int r; };
+QueueHandle_t jobQueue, resultQueue;
+uint32_t readingSeq = 0;
 
 // ---------------------- LCD helpers ----------------------
 bool i2cPresent(uint8_t addr) {
@@ -160,6 +199,19 @@ void lcdShow(const char* l0, const char* l1) {
 void scheduleIdleScreen(uint32_t afterMs) {
   idlePending = true;
   idleAt = millis() + afterMs;
+}
+
+// Home screen: last weight (left) + PC reply (right), raw reading below
+void drawHome() {
+  if (!haveReading) {
+    lcdShow("Place weight", "Ready");
+    return;
+  }
+  char w[16], l0[24], l1[24];
+  snprintf(w, sizeof(w), "%.2f %s", lastWeight, WEIGHT_UNIT);
+  snprintf(l0, sizeof(l0), "%-12.12s%4s", w, lastResult);
+  snprintf(l1, sizeof(l1), "Raw %.2f %s", lastRaw, WEIGHT_UNIT);
+  lcdShow(l0, l1);
 }
 
 // ---------------------- Calibration storage ----------------------
@@ -741,6 +793,185 @@ void handleResetConfig() {
   server.send(200, "application/json", configJson());
 }
 
+// ---------------------- Outputs: drive, storage, API ----------------------
+void outWrite(uint8_t i, bool on) {
+  on = on && outs[i].enabled;
+  digitalWrite(outs[i].pin, (on == (bool)outs[i].activeLow) ? LOW : HIGH);
+  outOn[i] = on;
+}
+
+// ms = 0: stay on until the next reading switches it off
+void outPulse(uint8_t i, uint32_t ms) {
+  outWrite(i, true);
+  outTimed[i] = ms > 0;
+  outOffAt[i] = millis() + ms;
+}
+
+// All outputs OFF at start-up. On core 3.x digitalWrite() is ignored until pinMode() has run, and
+// pinMode(OUTPUT) starts the pin LOW = ON for active-low relays: that turned the LEDs and hooter on.
+// So the OFF level is preloaded straight into the GPIO latch, then the pin becomes an output.
+void initOutputPins() {
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    gpio_set_level((gpio_num_t)outs[i].pin, outs[i].activeLow ? 1 : 0);   // OFF level, before output
+    pinMode(outs[i].pin, OUTPUT);
+    outWrite(i, false);              // and once more through Arduino, now that the pin is an output
+    outTimed[i] = false;
+  }
+}
+
+bool pinAllowed(uint8_t p) {
+  for (uint8_t a : OUT_PINS_ALLOWED) if (a == p) return true;
+  return false;
+}
+
+bool outputsValid(const OutCfg *o, String &err) {
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    if (!pinAllowed(o[i].pin)) { err = String(OUT_NAMES[i]) + ": pin not allowed (use 4, 32 or 33)"; return false; }
+    for (uint8_t j = 0; j < i; j++)
+      if (o[j].pin == o[i].pin) { err = String(OUT_NAMES[i]) + " and " + OUT_NAMES[j] + " use the same pin"; return false; }
+    uint32_t lo = (i == OUT_BUZZER) ? 20 : 0;      // a buzzer must switch off by itself
+    if (o[i].ms < lo || o[i].ms > 600000) {
+      err = String(OUT_NAMES[i]) + ": ms must be " + String(lo) + "-600000";
+      return false;
+    }
+  }
+  return true;
+}
+
+void loadOutputs() {
+  memcpy(outs, OUT_DEFAULTS, sizeof(outs));
+  buzzerMode = BUZZ_EACH;
+  prefs.begin("out", false);
+  OutCfg t[OUT_COUNT];
+  String err;
+  if (prefs.getBytes("cfg", t, sizeof(t)) == sizeof(t) && outputsValid(t, err)) memcpy(outs, t, sizeof(outs));
+  uint8_t bm = prefs.getUChar("bm", BUZZ_EACH);
+  if (bm <= BUZZ_FAIL) buzzerMode = bm;
+  prefs.end();
+}
+
+void saveOutputs() {
+  prefs.begin("out", false);
+  prefs.putBytes("cfg", outs, sizeof(outs));
+  prefs.putUChar("bm", buzzerMode);
+  prefs.end();
+}
+
+String outputsJson() {
+  JsonDocument d;
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    JsonObject o = d[OUT_NAMES[i]].to<JsonObject>();
+    o["enabled"] = (bool)outs[i].enabled;
+    o["pin"] = outs[i].pin;
+    o["active_low"] = (bool)outs[i].activeLow;
+    o["ms"] = outs[i].ms;
+  }
+  d["buzzer"]["mode"] = BUZZ_MODES[buzzerMode];
+  JsonArray a = d["allowed_pins"].to<JsonArray>();
+  for (uint8_t p : OUT_PINS_ALLOWED) a.add(p);
+  String s;
+  serializeJson(d, s);
+  return s;
+}
+
+// Switch off everything on the old pins, release pins no longer used, set up the new ones
+void applyOutputs(const OutCfg *n, uint8_t mode) {
+  for (uint8_t i = 0; i < OUT_COUNT; i++) outWrite(i, false);
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    bool stillUsed = false;
+    for (uint8_t j = 0; j < OUT_COUNT; j++) if (n[j].pin == outs[i].pin) stillUsed = true;
+    if (!stillUsed) pinMode(outs[i].pin, INPUT);
+  }
+  memcpy(outs, n, sizeof(outs));
+  buzzerMode = mode;
+  initOutputPins();
+  saveOutputs();
+}
+
+void handleGetOutputs() {
+  server.send(200, "application/json", outputsJson());
+}
+
+void handleSetOutputs() {
+  if (!authorized()) { sendError(401, "unauthorized"); return; }
+  JsonDocument doc;
+  if (!server.hasArg("plain") || deserializeJson(doc, server.arg("plain")) || !doc.is<JsonObject>()) {
+    sendError(400, "send a JSON body, e.g. {\"buzzer\":{\"ms\":1000}}");
+    return;
+  }
+  OutCfg n[OUT_COUNT];
+  memcpy(n, outs, sizeof(n));
+  uint8_t mode = buzzerMode;
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    JsonVariant o = doc[OUT_NAMES[i]];
+    if (o.isNull()) continue;
+    if (!o["pin"].isNull())        { if (!o["pin"].is<int>() || o["pin"].as<int>() < 0 || o["pin"].as<int>() > 39) { sendError(400, "pin must be a GPIO number"); return; } n[i].pin = o["pin"].as<int>(); }
+    if (!o["ms"].isNull())         { if (!o["ms"].is<long>() || o["ms"].as<long>() < 0) { sendError(400, "ms must be a number >= 0"); return; } n[i].ms = o["ms"].as<long>(); }
+    if (!o["enabled"].isNull())    { if (!o["enabled"].is<bool>()) { sendError(400, "enabled must be true/false"); return; } n[i].enabled = o["enabled"].as<bool>(); }
+    if (!o["active_low"].isNull()) { if (!o["active_low"].is<bool>()) { sendError(400, "active_low must be true/false"); return; } n[i].activeLow = o["active_low"].as<bool>(); }
+  }
+  const char *m = doc["buzzer"]["mode"] | "";
+  if (*m) {
+    if (strcmp(m, "each") == 0) mode = BUZZ_EACH;
+    else if (strcmp(m, "fail") == 0) mode = BUZZ_FAIL;
+    else { sendError(400, "buzzer mode must be \"each\" or \"fail\""); return; }
+  }
+  String err;
+  if (!outputsValid(n, err)) { sendError(400, err); return; }
+  applyOutputs(n, mode);
+  Serial.println("[OUT] Output settings saved");
+  lcdShow("Outputs", "updated");
+  scheduleIdleScreen(2000);
+  server.send(200, "application/json", outputsJson());
+}
+
+void handleTestOutput() {
+  if (!authorized()) { sendError(401, "unauthorized"); return; }
+  JsonDocument doc;
+  String name = server.arg("name");
+  if (name.length() == 0 && server.hasArg("plain") && !deserializeJson(doc, server.arg("plain")))
+    name = doc["name"] | "";
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    if (name != OUT_NAMES[i]) continue;
+    if (!outs[i].enabled) { sendError(409, name + " is disabled"); return; }
+    outPulse(i, outs[i].ms ? outs[i].ms : 1000);   // "hold" outputs are tested for 1 s
+    server.send(200, "application/json", "{\"ok\":true}");
+    return;
+  }
+  sendError(400, "name must be pass, fail or buzzer");
+}
+
+void handleResetOutputs() {
+  if (!authorized()) { sendError(401, "unauthorized"); return; }
+  applyOutputs(OUT_DEFAULTS, BUZZ_EACH);
+  server.send(200, "application/json", outputsJson());
+}
+
+// ---------------------- Handshake: can the board reach the PC? ----------------------
+void handleHandshake() {
+  String url = "http://" + cfg.host + ":" + String(cfg.port) + "/ping";
+  uint32_t t0 = millis();
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  int code = -1;
+  if (http.begin(url)) {
+    code = http.GET();
+    http.end();
+  }
+  JsonDocument d;
+  d["ok"] = code == 200;
+  d["http_code"] = code;
+  d["ms"] = millis() - t0;
+  d["url"] = url;
+  d["board_ip"] = ETH.localIP().toString();
+  d["server_url"] = serverUrl();
+  String s;
+  serializeJson(d, s);
+  Serial.printf("[NET] Handshake with %s -> %d\n", url.c_str(), code);
+  server.send(200, "application/json", s);
+}
+
 void startWebServer() {
   const char* hdrs[] = {"X-API-Key"};
   server.collectHeaders(hdrs, 1);
@@ -755,6 +986,11 @@ void startWebServer() {
   server.on("/config", HTTP_GET, handleGetConfig);
   server.on("/config", HTTP_POST, handleSetConfig);
   server.on("/config/reset", HTTP_POST, handleResetConfig);
+  server.on("/handshake", HTTP_GET, handleHandshake);
+  server.on("/outputs", HTTP_GET, handleGetOutputs);
+  server.on("/outputs", HTTP_POST, handleSetOutputs);
+  server.on("/outputs/test", HTTP_POST, handleTestOutput);
+  server.on("/outputs/reset", HTTP_POST, handleResetOutputs);
   server.onNotFound([]() { server.send(404, "application/json", "{\"error\":\"not found\"}"); });
   server.begin();
   Serial.println("[HTTP] API listening on port 80");
@@ -786,35 +1022,22 @@ void onNetEvent(arduino_event_id_t event) {
 }
 
 // ---------------------- Outputs (non-blocking) ----------------------
-void startBeep() {
-  digitalWrite(BUZZER_PIN, OUT_ON);
-  buzzerOn = true;
-  buzzerOffAt = millis() + BEEP_MS;
-}
-
-void showResult(bool pass) {
-  digitalWrite(PASS_PIN, pass ? OUT_ON : OUT_OFF);
-  digitalWrite(FAIL_PIN, pass ? OUT_OFF : OUT_ON);
-  ledOn = true;
-  ledOffAt = millis() + LED_MS;
-  Serial.println(pass ? "Status: PASS" : "Status: FAIL");
+// r: 1 = pass, 0 = fail, -1 = no reply (counts as FAIL on the outputs, "..." on the LCD)
+void applyResult(int r) {
+  uint8_t i = (r == 1) ? OUT_PASS : OUT_FAIL;
+  outPulse(i, outs[i].ms);
+  if (buzzerMode == BUZZ_FAIL && r != 1) outPulse(OUT_BUZZER, outs[OUT_BUZZER].ms);
+  Serial.println(r == 1 ? "Status: PASS" : (r == 0 ? "Status: FAIL" : "Status: NO REPLY (FAIL output)"));
 }
 
 void updateOutputs() {
   uint32_t now = millis();
-  if (buzzerOn && (int32_t)(now - buzzerOffAt) >= 0) {
-    digitalWrite(BUZZER_PIN, OUT_OFF);
-    buzzerOn = false;
-  }
-  if (ledOn && (int32_t)(now - ledOffAt) >= 0) {
-    digitalWrite(PASS_PIN, OUT_OFF);
-    digitalWrite(FAIL_PIN, OUT_OFF);
-    ledOn = false;
-    lcdLine(1, "Ready");                  // keep the last weight on row 0
+  for (uint8_t i = 0; i < OUT_COUNT; i++) {
+    if (outOn[i] && outTimed[i] && (int32_t)(now - outOffAt[i]) >= 0) outWrite(i, false);
   }
   if (idlePending && (int32_t)(now - idleAt) >= 0) {
     idlePending = false;
-    lcdShow("Place weight", "Ready");
+    drawHome();                          // back to the last reading (it is never cleared)
   }
 }
 
@@ -846,21 +1069,17 @@ bool parseWeight(const String &s, float &w) {
 }
 
 // ---------------------- Weight-check API call ----------------------
-// Sends the corrected weight (and the raw one for traceability).
+// Runs in pcSenderTask, never in loop(). url already holds ?weight=..&raw=..
 // Returns 1 = pass, 0 = fail, -1 = error (no link / HTTP / JSON problem)
-int checkWeight(float corrected, float raw) {
+int checkWeight(const char *url) {
   if (!ethConnected) {
     Serial.println("[!] No Ethernet connection");
     return -1;
   }
-  String url = serverUrl();
-  url += "?weight=";
-  url += String(corrected, 2);
-  url += "&raw=";
-  url += String(raw, 2);
-  Serial.printf("[>] Sending to API: %s\n", url.c_str());
+  Serial.printf("[>] Sending to API: %s\n", url);
 
   HTTPClient http;
+  http.setConnectTimeout(3000);
   http.setTimeout(5000);
   if (!http.begin(url)) return -1;
   int code = http.GET();
@@ -881,15 +1100,21 @@ int checkWeight(float corrected, float raw) {
   return (strcasecmp(result, "pass") == 0) ? 1 : 0;
 }
 
+// Sends queued readings to the PC one by one and posts each reply back to loop()
+void pcSenderTask(void *) {
+  WeightJob j;
+  for (;;) {
+    if (xQueueReceive(jobQueue, &j, portMAX_DELAY) != pdTRUE) continue;
+    WeightResult res = {j.seq, checkWeight(j.url)};
+    xQueueSend(resultQueue, &res, portMAX_DELAY);
+  }
+}
+
 // ---------------------- Setup / loop ----------------------
 void setup() {
-  // Set levels BEFORE making pins outputs so relays never glitch on at boot
-  digitalWrite(PASS_PIN, OUT_OFF);
-  digitalWrite(FAIL_PIN, OUT_OFF);
-  digitalWrite(BUZZER_PIN, OUT_OFF);
-  pinMode(PASS_PIN, OUTPUT);
-  pinMode(FAIL_PIN, OUTPUT);
-  pinMode(BUZZER_PIN, OUTPUT);
+  // Output pins come from flash; levels are set BEFORE the pins become outputs
+  loadOutputs();
+  initOutputPins();
 
   pinMode(RECOVERY_PIN, INPUT_PULLUP);   // reads HIGH when nothing is connected
 
@@ -931,6 +1156,11 @@ void setup() {
   ETH.begin(PHY_ADDR, PHY_POWER_PIN, PHY_MDC_PIN, PHY_MDIO_PIN, ETH_PHY_LAN8720, ETH_CLOCK_GPIO0_IN);
 #endif
   ETH.config(cfg.ip, cfg.gw, cfg.mask, cfg.dns);
+
+  // ponytail: 8 readings can wait for the PC; more than that are dropped (logged)
+  jobQueue = xQueueCreate(8, sizeof(WeightJob));
+  resultQueue = xQueueCreate(8, sizeof(WeightResult));
+  xTaskCreate(pcSenderTask, "pc_sender", 8192, nullptr, 1, nullptr);
   Serial.println("[i] Ready, waiting for scale data...");
 }
 
@@ -958,11 +1188,21 @@ void loop() {
 
   updateOutputs();
 
+  // Replies from the PC: only the newest reading drives the LCD and outputs
+  WeightResult res;
+  while (xQueueReceive(resultQueue, &res, 0) == pdTRUE) {
+    if (res.seq != readingSeq) {
+      Serial.printf("[i] Reply for older reading #%u ignored (newer reading on display)\n", (unsigned)res.seq);
+      continue;
+    }
+    lastResult = res.r == 1 ? "PASS" : (res.r == 0 ? "FAIL" : "...");
+    if (!idlePending) drawHome();
+    applyResult(res.r);
+  }
+
   String line;
   if (!readScaleLine(line)) return;
 
-  startBeep();
-  idlePending = false;
   Serial.printf("Received: '%s'\n", line.c_str());
 
   float raw;
@@ -984,13 +1224,24 @@ void loop() {
                   raw, corrected, m, c);
   }
 
-  char l0[24];
-  snprintf(l0, sizeof(l0), "Wt:%8.2f %s", corrected, WEIGHT_UNIT);
-  lcdShow(l0, "Checking...");
+  // LCD first, independent of the PC: weight now, PASS/FAIL replaces "..." when the PC answers
+  readingSeq++;
+  haveReading = true;
+  lastWeight = corrected;
+  lastRaw = raw;
+  lastResult = "...";
+  idlePending = false;
+  drawHome();
 
-  int r = checkWeight(corrected, raw);
-  if (r < 0) Serial.println("[!] No valid response from API.");
+  outWrite(OUT_PASS, false);   // clear the previous result (also ones held with ms = 0)
+  outWrite(OUT_FAIL, false);
+  if (buzzerMode == BUZZ_EACH) outPulse(OUT_BUZZER, outs[OUT_BUZZER].ms);
 
-  lcdLine(1, r == 1 ? "PASS" : (r == 0 ? "FAIL" : "SERVER ERROR"));
-  showResult(r == 1);          // an error counts as FAIL, same as before
+  WeightJob j;
+  j.seq = readingSeq;
+  snprintf(j.url, sizeof(j.url), "%s?weight=%.2f&raw=%.2f", serverUrl().c_str(), corrected, raw);
+  if (xQueueSend(jobQueue, &j, 0) != pdTRUE) {
+    Serial.println("[!] PC is not keeping up - reading NOT sent");
+    applyResult(-1);           // LCD keeps "..."
+  }
 }
